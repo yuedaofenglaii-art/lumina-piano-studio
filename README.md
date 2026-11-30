@@ -4,6 +4,8 @@
 
 内置 **Yamaha C5 三角钢琴（Salamander Grand Piano V3，8 力度层调律版）** 与 **GeneralUser GS（128+ 通用乐器）** 双音色引擎，支持低延迟 WASAPI 实时演奏、瀑布流可视化、钢琴卷帘编排、自定义 SFZ/SF2 音色导入以及多格式无损/高码率音频离线渲染导出。
 
+![Lumina Piano Studio 编排室与 88 键钢琴界面](docs/screenshot-arranger.png)
+
 ---
 
 ## 核心特性
