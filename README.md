@@ -10,8 +10,9 @@
 
 ## 核心特性
 
-- **原生 Rust 低延迟音频引擎**
+- **原生 Rust 低延迟音频与 MIDI 引擎**
   - **WASAPI 共享低延迟模式**（Windows 10/11 `IAudioClient3` 硬件最小周期，典型 2.7–4.0 ms）与 **WASAPI 独占模式** 自由切换。
+  - **原生低延迟 MIDI 键盘输入**（基于 `midir` 零 IPC 直连声卡线程）：支持 USB / 蓝牙电钢即插即用与热插拔自动重连、多档力度曲线（柔和/标准/钢琴+/偏重/固定）、半音移调、MIDI 通道过滤、CC64 延音踏板（含极性反转）、CC67 弱音踏板、弯音轮以及切窗后台看谱演奏。
   - 双采样/合成引擎：多力度 **SFZ 采样器**（支持 FLAC/WAV/MP3/OGG 解码、琴弦共振、击键与踏板机械音）+ **SoundFont 2 (`.sf2`)** 合成器。
   - 支持随时导入第三方 `.sfz` 与 `.sf2` 音色库。
   - 主总线实时 DSP：音色明暗（Tone）、空间混响（Reverb Mix/Size）、琴弦共振（Resonance）、总增益控制及电平表监控。
@@ -29,7 +30,7 @@
 
 如果你只想直接弹琴或编曲，无需配置开发环境：
 
-1. 前往本仓库的 [Releases 页面](https://github.com/yuedaofenglaii-art/lumina-piano-studio/releases) 下载最新版 `Lumina-Piano-Studio-v0.1.0-Windows-Portable.zip`。
+1. 前往本仓库的 [Releases 页面](https://github.com/yuedaofenglaii-art/lumina-piano-studio/releases) 下载最新版 `Lumina-Piano-Studio-v0.2.0-Windows-Portable.zip`。
 2. **完整解压**压缩包到任意目录（请勿在压缩包内直接双击运行）。
 3. 双击 `lumina-piano-studio.exe`（或 `启动 Lumina 钢琴工坊.bat`）即可离线使用。
 
@@ -83,6 +84,7 @@ npm run setup:soundbanks
 ├── src-tauri/              # Rust 后端与原生音频引擎
 │   ├── src/
 │   │   ├── engine.rs       # 音频主引擎、混音、音色管理与离线渲染
+│   │   ├── midi_in.rs      # 原生低延迟 MIDI 键盘输入、力度曲线、踏板与热插拔管理
 │   │   ├── sfz.rs          # 多力度 SFZ 采样器（FLAC/WAV 解码）
 │   │   ├── sf2.rs          # SoundFont 2 音色解析与合成封装
 │   │   ├── wasapi_out.rs   # Windows WASAPI 低延迟共享/独占输出

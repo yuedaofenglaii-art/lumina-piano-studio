@@ -31,5 +31,5 @@ The bundled soundbanks and third-party libraries retain their respective license
 - **lucide-react** — ISC
 - **rustysynth** — MIT
 - **symphonia** — MPL-2.0
-- **cpal / hound / midly / flacenc / windows-rs** — Apache-2.0 / MIT
+- **cpal / hound / midly / midir / flacenc / windows-rs** — Apache-2.0 / MIT
 - **mp3lame-encoder** (libmp3lame) — LGPL-2.0 (see crate & LAME license details when redistributing binaries)

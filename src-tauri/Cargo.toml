@@ -1,6 +1,6 @@
 [package]
 name = "lumina-piano-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lumina Piano Studio - 高音质桌面钢琴演奏与编排工坊"
 authors = ["Lumina Studio"]
 edition = "2021"
@@ -24,6 +24,7 @@ mp3lame-encoder = "0.3"
 flacenc = "0.5"
 symphonia = { version = "0.5", features = ["flac", "wav", "mp3", "ogg", "vorbis", "pcm"] }
 midly = "0.5"
+midir = "0.10"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
 anyhow = "1"

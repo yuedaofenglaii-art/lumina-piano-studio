@@ -9,12 +9,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '0.1.0';
+// Soundbank assets are decoupled from app patch/minor releases so unchanged 400 MB
+// sample packs do not need to be re-uploaded on every app release.
+const SOUNDBANKS_VERSION = '0.1.0';
 
 const DEFAULT_URL =
   process.env.LUMINA_SOUNDBANKS_URL ||
-  `https://github.com/yuedaofenglaii-art/lumina-piano-studio/releases/download/v${version}/lumina-soundbanks-v${version}.zip`;
+  `https://github.com/yuedaofenglaii-art/lumina-piano-studio/releases/download/v${SOUNDBANKS_VERSION}/lumina-soundbanks-v${SOUNDBANKS_VERSION}.zip`;
 
 const resourcesDir = path.join(rootDir, 'src-tauri', 'resources');
 const sf2Path = path.join(resourcesDir, 'generaluser-gs', 'GeneralUser GS v1.471.sf2');
@@ -95,7 +96,7 @@ async function main() {
     return;
   }
 
-  const tmpZip = path.join(rootDir, `.lumina-soundbanks-v${version}.tmp.zip`);
+  const tmpZip = path.join(rootDir, `.lumina-soundbanks-v${SOUNDBANKS_VERSION}.tmp.zip`);
   try {
     await downloadFile(DEFAULT_URL, tmpZip);
     console.log(`[setup-soundbanks] 正在解压到 ${resourcesDir} ...`);

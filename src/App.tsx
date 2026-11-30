@@ -6,9 +6,10 @@ import {
   createEmptyDraftProject,
   createLyricalDemoProject,
   detectChordName,
+  midiToName,
 } from './musicTheory';
 import { api } from './tauriApi';
-import { audioTelemetry } from './telemetry';
+import { audioTelemetry, midiActivity } from './telemetry';
 import { TopBar } from './components/TopBar';
 import { TabBar } from './components/TabBar';
 import { StudioSidebar } from './components/StudioSidebar';
@@ -23,6 +24,9 @@ import type {
   BankInfo,
   DspState,
   KeyboardLayoutMode,
+  MidiInputConfig,
+  MidiInputStatus,
+  MidiUiEvent,
   NoteEvent,
   PedalEvent,
   ProjectData,
@@ -51,6 +55,53 @@ const DEFAULT_DSP: DspState = {
   resonance: 0.38,
   master_gain: 0.92,
 };
+
+const MIDI_CONFIG_STORAGE_KEY = 'lumina.midiInputConfig.v1';
+
+function loadSavedMidiConfig(): MidiInputConfig | null {
+  try {
+    const raw = window.localStorage.getItem(MIDI_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MidiInputConfig>;
+    const mode =
+      parsed.mode === 'all' || parsed.mode === 'device' || parsed.mode === 'disabled'
+        ? parsed.mode
+        : 'all';
+    const curve =
+      parsed.velocity_curve === 'soft' ||
+      parsed.velocity_curve === 'linear' ||
+      parsed.velocity_curve === 'piano_plus' ||
+      parsed.velocity_curve === 'hard' ||
+      parsed.velocity_curve === 'fixed'
+        ? parsed.velocity_curve
+        : 'linear';
+    return {
+      mode,
+      selected_device:
+        typeof parsed.selected_device === 'string' && parsed.selected_device.trim()
+          ? parsed.selected_device
+          : null,
+      channel_filter:
+        typeof parsed.channel_filter === 'number' &&
+        parsed.channel_filter >= 1 &&
+        parsed.channel_filter <= 16
+          ? Math.round(parsed.channel_filter)
+          : null,
+      transpose:
+        typeof parsed.transpose === 'number'
+          ? Math.max(-12, Math.min(12, Math.round(parsed.transpose)))
+          : 0,
+      velocity_curve: curve,
+      fixed_velocity:
+        typeof parsed.fixed_velocity === 'number'
+          ? Math.max(1, Math.min(127, Math.round(parsed.fixed_velocity)))
+          : 96,
+      invert_sustain: Boolean(parsed.invert_sustain),
+    };
+  } catch {
+    return null;
+  }
+}
 
 function createInitialTabs(): { tabs: ProjectTab[]; activeId: string } {
   const demoTab: ProjectTab = {
@@ -167,13 +218,15 @@ export function App() {
   const [exportingAudioFormat, setExportingAudioFormat] = useState<AudioExportFormat | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // External Web MIDI state
-  const midiSupported =
-    typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
-  const [midiConnected, setMidiConnected] = useState<boolean>(false);
-  const [midiDeviceNames, setMidiDeviceNames] = useState<string[]>([]);
+  // Native Rust (`midir`) MIDI input state
+  const [midiStatus, setMidiStatus] = useState<MidiInputStatus | null>(null);
+  const [isRefreshingMidi, setIsRefreshingMidi] = useState<boolean>(false);
+  const [midiPopoverOpenSeq, setMidiPopoverOpenSeq] = useState<number>(0);
 
   const pressedKeysRef = useRef<Map<string, number>>(new Map());
+  const spaceSustainHeldRef = useRef<boolean>(false);
+  const prevConnectedMidiRef = useRef<string[] | null>(null);
+  const midiConfigReqSeqRef = useRef<number>(0);
   const localNoteCountsRef = useRef<Map<number, number>>(new Map());
   const localNotesRafRef = useRef<number | null>(null);
   const recStartMsRef = useRef<number>(0);
@@ -597,11 +650,12 @@ export function App() {
     });
   }, []);
 
-  const releaseAllLocalInputs = useCallback(() => {
+  const releaseAllLocalInputs = useCallback((sendEnginePanic = true) => {
     arpTimersRef.current.forEach((id) => window.clearTimeout(id));
     arpTimersRef.current = [];
     activeArpPitchesRef.current.clear();
     pressedKeysRef.current.clear();
+    spaceSustainHeldRef.current = false;
     localNoteCountsRef.current.clear();
     if (localNotesRafRef.current !== null) {
       window.cancelAnimationFrame(localNotesRafRef.current);
@@ -609,7 +663,9 @@ export function App() {
     }
     setLocalActiveNotes(new Set());
     setSustainDown(false);
-    api.allNotesOff().catch(() => {});
+    if (sendEnginePanic) {
+      api.allNotesOff().catch(() => {});
+    }
   }, []);
 
   const handleToggleAudioMode = useCallback(async () => {
@@ -1020,7 +1076,7 @@ export function App() {
   }, [keyMap]);
 
   const markLocalNoteOn = useCallback(
-    (pitch: number, vel: number, skipRecord = false) => {
+    (pitch: number, vel: number, skipRecord = false, beatOverride?: number) => {
       const prevCount = localNoteCountsRef.current.get(pitch) ?? 0;
       localNoteCountsRef.current.set(pitch, prevCount + 1);
       if (prevCount === 0) {
@@ -1028,7 +1084,7 @@ export function App() {
       }
 
       if (isRecording && !skipRecord) {
-        const b = getRecBeat();
+        const b = beatOverride !== undefined ? beatOverride : getRecBeat();
         recOpenNotesRef.current.set(pitch, { startBeat: b, vel });
       }
     },
@@ -1036,7 +1092,7 @@ export function App() {
   );
 
   const markLocalNoteOff = useCallback(
-    (pitch: number, skipRecord = false): boolean => {
+    (pitch: number, skipRecord = false, beatOverride?: number): boolean => {
       const prevCount = localNoteCountsRef.current.get(pitch) ?? 0;
       const nextCount = Math.max(0, prevCount - 1);
       let becameZero = false;
@@ -1052,7 +1108,7 @@ export function App() {
         const openNote = recOpenNotesRef.current.get(pitch);
         if (openNote) {
           recOpenNotesRef.current.delete(pitch);
-          const endBeat = getRecBeat();
+          const endBeat = beatOverride !== undefined ? beatOverride : getRecBeat();
           const dur = Math.max(0.125, endBeat - openNote.startBeat);
           const newNote: NoteEvent = {
             id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1105,12 +1161,11 @@ export function App() {
     [activeTrackIdx, markLocalNoteOff],
   );
 
-  const handleToggleSustain = useCallback(
-    (down: boolean) => {
+  const applySustainUiAndRecord = useCallback(
+    (down: boolean, beatOverride?: number) => {
       setSustainDown(down);
-      api.setSustain(activeTrackIdx, down).catch(() => {});
       if (isRecording) {
-        const b = getRecBeat();
+        const b = beatOverride !== undefined ? beatOverride : getRecBeat();
         if (down && recOpenPedalRef.current === null) {
           recOpenPedalRef.current = b;
         } else if (!down && recOpenPedalRef.current !== null) {
@@ -1130,102 +1185,195 @@ export function App() {
     [activeTrackIdx, isRecording, getRecBeat, updateActiveProject],
   );
 
-  // Keep latest note/sustain handlers in refs for Web MIDI listener
-  const midiHandlersRef = useRef({
-    handleNoteOn,
-    handleNoteOff,
-    handleToggleSustain,
+  const handleToggleSustain = useCallback(
+    (down: boolean) => {
+      api.setSustain(activeTrackIdx, down).catch(() => {});
+      applySustainUiAndRecord(down);
+    },
+    [activeTrackIdx, applySustainUiAndRecord],
+  );
+
+  // Release only computer QWERTY / chord-pad inputs on window blur so hardware MIDI keyboards
+  // keep playing seamlessly while reading external PDF sheet music in another window.
+  const releaseComputerKeyboardInputs = useCallback(() => {
+    if (arpTimersRef.current.length > 0 || activeArpPitchesRef.current.size > 0) {
+      api.releaseChord(activeTrackIdx).catch(() => {});
+      arpTimersRef.current.forEach((id) => window.clearTimeout(id));
+      arpTimersRef.current = [];
+      activeArpPitchesRef.current.forEach((p) => {
+        markLocalNoteOff(p);
+      });
+      activeArpPitchesRef.current.clear();
+    }
+    if (pressedKeysRef.current.size > 0) {
+      const heldPitches = Array.from(pressedKeysRef.current.values());
+      pressedKeysRef.current.clear();
+      heldPitches.forEach((pitch) => {
+        handleNoteOff(pitch);
+      });
+    }
+    if (spaceSustainHeldRef.current) {
+      spaceSustainHeldRef.current = false;
+      handleToggleSustain(false);
+    }
+  }, [activeTrackIdx, handleNoteOff, handleToggleSustain, markLocalNoteOff]);
+
+  // Sync active live track to Rust native MIDI manager
+  useEffect(() => {
+    api.setMidiActiveTrack(activeTrackIdx).catch(() => {});
+  }, [activeTrackIdx]);
+
+  // Keep latest UI & recording handlers in ref for native Rust `midi-input-batch` listener
+  const nativeMidiHandlersRef = useRef({
+    markLocalNoteOn,
+    markLocalNoteOff,
+    applySustainUiAndRecord,
     releaseAllLocalInputs,
   });
   useEffect(() => {
-    midiHandlersRef.current = {
-      handleNoteOn,
-      handleNoteOff,
-      handleToggleSustain,
+    nativeMidiHandlersRef.current = {
+      markLocalNoteOn,
+      markLocalNoteOff,
+      applySustainUiAndRecord,
       releaseAllLocalInputs,
     };
-  }, [handleNoteOn, handleNoteOff, handleToggleSustain, releaseAllLocalInputs]);
-  const midiAccessRef = useRef<MIDIAccess | null>(null);
+  }, [markLocalNoteOn, markLocalNoteOff, applySustainUiAndRecord, releaseAllLocalInputs]);
 
-  const bindMidiInputs = useCallback((access: MIDIAccess) => {
-    const names: string[] = [];
-    access.inputs.forEach((input) => {
-      if (input.state === 'connected') {
-        names.push(input.name || 'MIDI Keyboard');
-      }
-      input.onmidimessage = (ev: MIDIMessageEvent) => {
-        const data = ev.data;
-        if (!data || data.length < 2) return;
-        const status = data[0] & 0xf0;
-        const d1 = data[1];
-        const d2 = data.length > 2 ? data[2] : 0;
-        if (status === 0x90 && d2 > 0) {
-          midiHandlersRef.current.handleNoteOn(d1, d2);
-        } else if (status === 0x80 || (status === 0x90 && d2 === 0)) {
-          midiHandlersRef.current.handleNoteOff(d1);
-        } else if (status === 0xb0 && d1 === 64) {
-          midiHandlersRef.current.handleToggleSustain(d2 >= 64);
-        } else if (status === 0xb0 && (d1 === 120 || d1 === 123)) {
-          midiHandlersRef.current.releaseAllLocalInputs();
-        }
-      };
-    });
-    setMidiDeviceNames(names);
-    setMidiConnected(true);
-  }, []);
+  const applyMidiStatusUpdate = useCallback(
+    (next: MidiInputStatus, announceHotplug: boolean) => {
+      setMidiStatus(next);
+      const prevList = prevConnectedMidiRef.current;
+      prevConnectedMidiRef.current = next.connected_devices;
+      if (!announceHotplug || prevList === null) return;
 
-  const connectMidi = useCallback(
-    async (silent = false) => {
-      if (!midiSupported) {
-        if (!silent) showToast('当前系统环境不支持 Web MIDI 接口');
-        return;
-      }
-      try {
-        const access = await navigator.requestMIDIAccess({ sysex: false });
-        midiAccessRef.current = access;
-        bindMidiInputs(access);
-        access.onstatechange = () => {
-          bindMidiInputs(access);
-        };
-        if (!silent) {
-          const count = Array.from(access.inputs.values()).filter(
-            (i) => i.state === 'connected',
-          ).length;
-          showToast(
-            count > 0
-              ? `已连接 ${count} 台外部 MIDI 键盘`
-              : 'MIDI 接口已就绪，请接入 USB / 蓝牙 MIDI 键盘',
-          );
-        }
-      } catch (e) {
-        if (!silent) showToast(`MIDI 连接未授权或失败: ${String(e)}`);
+      const added = next.connected_devices.filter((d) => !prevList.includes(d));
+      const removed = prevList.filter((d) => !next.connected_devices.includes(d));
+      if (added.length > 0) {
+        showToast(`已自动连接 MIDI 键盘: ${added.join(', ')}`);
+      } else if (removed.length > 0) {
+        showToast(`MIDI 设备已断开: ${removed.join(', ')}`);
       }
     },
-    [midiSupported, bindMidiInputs, showToast],
+    [showToast],
   );
 
-  // Silently auto-connect Web MIDI only if permission is already granted
+  // Initialize native Rust MIDI input manager & subscribe to zero-IPC batch events + hot-plug status
   useEffect(() => {
-    if (!midiSupported) return;
-    let active = true;
-    navigator.permissions
-      ?.query({ name: 'midi' as PermissionName })
-      .then((res) => {
-        if (active && res.state === 'granted') {
-          void connectMidi(true);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      if (midiAccessRef.current) {
-        midiAccessRef.current.onstatechange = null;
-        midiAccessRef.current.inputs.forEach((inp) => {
-          inp.onmidimessage = null;
+    let mounted = true;
+    let unlistenBatch: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
+
+    const init = async () => {
+      try {
+        unlistenBatch = await api.onMidiInputBatch((events: MidiUiEvent[]) => {
+          const h = nativeMidiHandlersRef.current;
+          for (const ev of events) {
+            const beatOverride = ev.transport_playing ? ev.audio_beat : undefined;
+            if (ev.kind === 'note_on') {
+              // Audio already fired directly inside Rust `midir` callback; only update UI & recording!
+              h.markLocalNoteOn(ev.pitch, ev.velocity, false, beatOverride);
+              const velLabel =
+                ev.raw_velocity !== ev.velocity
+                  ? `${ev.raw_velocity}→${ev.velocity}`
+                  : `${ev.velocity}`;
+              midiActivity.emit({
+                lastLabel: `${midiToName(ev.pitch)} · 力度 ${velLabel} · Ch${ev.channel}`,
+                rawVelocity: ev.raw_velocity,
+                mappedVelocity: ev.velocity,
+              });
+            } else if (ev.kind === 'note_off') {
+              h.markLocalNoteOff(ev.pitch, false, beatOverride);
+            } else if (ev.kind === 'sustain') {
+              h.applySustainUiAndRecord(ev.down, beatOverride);
+              midiActivity.emit({
+                sustainDown: ev.down,
+                lastLabel: `延音踏板 ${ev.down ? 'ON' : 'OFF'} · Ch${ev.channel}`,
+              });
+            } else if (ev.kind === 'soft_pedal') {
+              midiActivity.emit({
+                softDown: ev.down,
+                lastLabel: `弱音踏板 ${ev.down ? 'ON' : 'OFF'} · Ch${ev.channel}`,
+              });
+            } else if (ev.kind === 'pitch_bend') {
+              midiActivity.emit({ pitchBend: ev.value });
+            } else if (ev.kind === 'panic') {
+              h.releaseAllLocalInputs(false);
+              midiActivity.emit({
+                sustainDown: false,
+                softDown: false,
+                pitchBend: 8192,
+                lastLabel: 'MIDI 急停 (All Notes Off)',
+              });
+            }
+          }
         });
+
+        unlistenStatus = await api.onMidiStatusChanged((st) => {
+          if (mounted) applyMidiStatusUpdate(st, true);
+        });
+
+        const savedCfg = loadSavedMidiConfig();
+        const initialStatus = savedCfg
+          ? await api.setMidiInputConfig(savedCfg)
+          : await api.getMidiInputStatus();
+        if (mounted) {
+          applyMidiStatusUpdate(initialStatus, false);
+        }
+      } catch {
+        // ignore outside Tauri runtime
       }
     };
-  }, [midiSupported, connectMidi]);
+
+    void init();
+    return () => {
+      mounted = false;
+      unlistenBatch?.();
+      unlistenStatus?.();
+    };
+  }, [applyMidiStatusUpdate]);
+
+  const handleRefreshMidi = useCallback(async () => {
+    setIsRefreshingMidi(true);
+    try {
+      const st = await api.refreshMidiDevices();
+      applyMidiStatusUpdate(st, false);
+      if (st.config.mode === 'disabled') {
+        showToast('MIDI 输入当前已关闭，可在面板中选择设备开启');
+      } else if (st.connected_devices.length > 0) {
+        showToast(`已连接 ${st.connected_devices.length} 台 MIDI 设备: ${st.connected_devices.join(', ')}`);
+      } else {
+        showToast('未检测到已接入的 MIDI 键盘（插入 USB / 蓝牙电钢后会自动连接）');
+      }
+    } catch (e) {
+      showToast(`扫描 MIDI 设备失败: ${String(e)}`);
+    } finally {
+      setIsRefreshingMidi(false);
+    }
+  }, [applyMidiStatusUpdate, showToast]);
+
+  const handleUpdateMidiConfig = useCallback(
+    async (next: MidiInputConfig) => {
+      const reqSeq = ++midiConfigReqSeqRef.current;
+      // Optimistically update local config so sliders & steppers respond instantaneously
+      setMidiStatus((prev) => (prev ? { ...prev, config: next } : prev));
+      try {
+        window.localStorage.setItem(MIDI_CONFIG_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      try {
+        const st = await api.setMidiInputConfig(next);
+        if (reqSeq === midiConfigReqSeqRef.current) {
+          applyMidiStatusUpdate(st, false);
+        }
+      } catch (e) {
+        if (reqSeq === midiConfigReqSeqRef.current) {
+          showToast(`更新 MIDI 设置失败: ${String(e)}`);
+        }
+      }
+    },
+    [applyMidiStatusUpdate, showToast],
+  );
 
   const triggerStopAndRewind = useCallback(() => {
     rewindGuardUntilRef.current = performance.now() + 200;
@@ -1332,6 +1480,7 @@ export function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
+        spaceSustainHeldRef.current = true;
         handleToggleSustain(true);
         return;
       }
@@ -1381,6 +1530,7 @@ export function App() {
       }
       if (e.code === 'Space' && viewMode === 'play') {
         e.preventDefault();
+        spaceSustainHeldRef.current = false;
         handleToggleSustain(false);
         return;
       }
@@ -1392,10 +1542,10 @@ export function App() {
     };
 
     const onBlur = () => {
-      releaseAllLocalInputs();
+      releaseComputerKeyboardInputs();
     };
     const onVisibilityChange = () => {
-      if (document.hidden) releaseAllLocalInputs();
+      if (document.hidden) releaseComputerKeyboardInputs();
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -1422,6 +1572,7 @@ export function App() {
     handleUndo,
     handleRedo,
     releaseAllLocalInputs,
+    releaseComputerKeyboardInputs,
     triggerStopAndRewind,
     showToast,
   ]);
@@ -1713,8 +1864,20 @@ export function App() {
   }, [handleViewChange]);
 
   const handleConnectMidiClick = useCallback(() => {
-    void connectMidi(false);
-  }, [connectMidi]);
+    setMidiPopoverOpenSeq((n) => n + 1);
+    void handleRefreshMidi();
+  }, [handleRefreshMidi]);
+
+  const handleRefreshMidiClick = useCallback(() => {
+    void handleRefreshMidi();
+  }, [handleRefreshMidi]);
+
+  const handleUpdateMidiConfigClick = useCallback(
+    (next: MidiInputConfig) => {
+      void handleUpdateMidiConfig(next);
+    },
+    [handleUpdateMidiConfig],
+  );
 
   const handlePianoNoteOn = useCallback(
     (p: number, v?: number) => handleNoteOn(p, v),
@@ -1761,6 +1924,11 @@ export function App() {
         audioBackend={audioBackend}
         isSwitchingAudioMode={isSwitchingAudioMode}
         onToggleAudioMode={handleToggleAudioModeClick}
+        midiStatus={midiStatus}
+        isRefreshingMidi={isRefreshingMidi}
+        onRefreshMidi={handleRefreshMidiClick}
+        onUpdateMidiConfig={handleUpdateMidiConfigClick}
+        midiPopoverOpenSeq={midiPopoverOpenSeq}
         isPlaying={isPlaying}
         project={project}
         isRecording={isRecording}
@@ -1830,9 +1998,8 @@ export function App() {
                 isRecording={isRecording}
                 recordedCount={recordedCount}
                 onGoToArranger={handleGoToArranger}
-                midiSupported={midiSupported}
-                midiConnected={midiConnected}
-                midiDeviceNames={midiDeviceNames}
+                midiConnected={(midiStatus?.config.mode ?? 'all') !== 'disabled'}
+                midiDeviceNames={midiStatus?.connected_devices ?? []}
                 onConnectMidi={handleConnectMidiClick}
               />
               <WaterfallCanvas

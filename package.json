@@ -3,7 +3,7 @@
   "description": "Lumina Piano Studio - 高音质桌面钢琴演奏与编排工坊 (Tauri 2 + Rust + React)",
   "license": "MIT",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/yuedaofenglaii-art/lumina-piano-studio.git"

@@ -32,7 +32,6 @@ interface PlayViewProps {
   isRecording: boolean;
   recordedCount: number;
   onGoToArranger: () => void;
-  midiSupported?: boolean;
   midiConnected?: boolean;
   midiDeviceNames?: string[];
   onConnectMidi?: () => void;
@@ -60,7 +59,6 @@ export const PlayView: React.FC<PlayViewProps> = React.memo(
     isRecording,
     recordedCount,
     onGoToArranger,
-    midiSupported = false,
     midiConnected = false,
     midiDeviceNames = [],
     onConnectMidi,
@@ -110,7 +108,7 @@ export const PlayView: React.FC<PlayViewProps> = React.memo(
                 <Keyboard size={15} />
                 <span>电脑键盘 & 外接 MIDI 弹奏设置</span>
               </div>
-              {midiSupported && onConnectMidi && (
+              {onConnectMidi && (
                 <button
                   className={`mini-btn ${midiConnected ? 'midi-ready' : ''}`}
                   onClick={(e) => {
@@ -119,17 +117,17 @@ export const PlayView: React.FC<PlayViewProps> = React.memo(
                   }}
                   title={
                     midiDeviceNames.length > 0
-                      ? `已连接 MIDI 设备: ${midiDeviceNames.join(', ')}`
-                      : '点击扫描并连接 USB / 蓝牙 MIDI 键盘'
+                      ? `已连接原生 MIDI 设备: ${midiDeviceNames.join(', ')}（点击打开设置）`
+                      : '点击打开原生 MIDI 键盘设置与扫描'
                   }
                 >
                   <Cable size={12} />
                   <span>
-                    {midiConnected
-                      ? midiDeviceNames.length > 0
-                        ? `MIDI: ${midiDeviceNames[0]}`
-                        : 'MIDI 就绪 (待接入)'
-                      : '连接 MIDI 键盘'}
+                    {midiDeviceNames.length > 0
+                      ? `MIDI: ${midiDeviceNames[0]}`
+                      : midiConnected
+                        ? 'MIDI 就绪 (待接入)'
+                        : 'MIDI 设置'}
                   </span>
                 </button>
               )}

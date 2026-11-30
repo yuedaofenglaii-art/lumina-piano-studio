@@ -6,6 +6,7 @@ compile_error!(
 pub mod audio_export;
 pub mod dsp;
 pub mod engine;
+pub mod midi_in;
 pub mod sequencer;
 pub mod sf2;
 pub mod sfz;
@@ -15,6 +16,7 @@ pub mod wasapi_out;
 use audio_export::AudioExportFormat;
 use dsp::DspParams;
 use engine::{AudioBackendInfo, AudioEngine, AudioOutputMode, BankInfo, EngineCmd, EngineStatus};
+use midi_in::{MidiInputConfig, MidiInputManager, MidiInputStatus};
 use sequencer::{export_midi_file, import_midi_file, ProjectData, TrackInstrument};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +24,7 @@ use tauri::{Manager, State};
 
 struct AppState {
     engine: Arc<AudioEngine>,
+    midi_in: Arc<MidiInputManager>,
 }
 
 #[tauri::command]
@@ -98,7 +101,37 @@ fn set_sustain(state: State<AppState>, track_idx: usize, down: bool) {
 
 #[tauri::command]
 fn all_notes_off(state: State<AppState>) {
+    state.midi_in.release_all_held();
     state.engine.send(EngineCmd::AllNotesOff);
+}
+
+#[tauri::command]
+fn get_midi_input_status(state: State<AppState>) -> MidiInputStatus {
+    state.midi_in.status()
+}
+
+#[tauri::command]
+async fn refresh_midi_devices(state: State<'_, AppState>) -> Result<MidiInputStatus, String> {
+    let mgr = state.midi_in.clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.refresh_devices())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_midi_input_config(
+    state: State<'_, AppState>,
+    config: MidiInputConfig,
+) -> Result<MidiInputStatus, String> {
+    let mgr = state.midi_in.clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.set_config(config))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_midi_active_track(state: State<AppState>, track_idx: usize) {
+    state.midi_in.set_active_track(track_idx);
 }
 
 #[tauri::command]
@@ -326,7 +359,11 @@ pub fn run() {
                 AudioEngine::start(resource_dir)
                     .expect("Failed to start Lumina Audio Engine"),
             );
-            app.manage(AppState { engine });
+            let midi_in = Arc::new(MidiInputManager::start(
+                engine.clone(),
+                app.handle().clone(),
+            ));
+            app.manage(AppState { engine, midi_in });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -339,6 +376,10 @@ pub fn run() {
             release_chord,
             set_sustain,
             all_notes_off,
+            get_midi_input_status,
+            refresh_midi_devices,
+            set_midi_input_config,
+            set_midi_active_track,
             set_track_instrument,
             set_master_dsp,
             sync_project,

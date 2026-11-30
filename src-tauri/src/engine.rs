@@ -102,6 +102,14 @@ pub enum EngineCmd {
         track_idx: usize,
         down: bool,
     },
+    SetSoftPedal {
+        track_idx: usize,
+        down: bool,
+    },
+    SetPitchBend {
+        track_idx: usize,
+        value: u16,
+    },
     AllNotesOff,
     SetTrackInstrument {
         track_idx: usize,
@@ -506,7 +514,15 @@ impl AudioCore {
             } => self.trigger_chord(track_idx, &notes[..(count as usize).min(notes.len())], arp_step_ms),
             EngineCmd::ReleaseChord { track_idx: _ } => self.release_active_chord(),
             EngineCmd::SetSustain { track_idx, down } => self.trigger_sustain(track_idx, down),
-            EngineCmd::AllNotesOff => self.fast_release_all(),
+            EngineCmd::SetSoftPedal { track_idx, down } => self.trigger_soft_pedal(track_idx, down),
+            EngineCmd::SetPitchBend { track_idx, value } => self.trigger_pitch_bend(track_idx, value),
+            EngineCmd::AllNotesOff => {
+                for s in &mut self.sfz_samplers {
+                    s.set_soft_pedal(false);
+                    s.set_pitch_bend(0.0);
+                }
+                self.fast_release_all();
+            }
             EngineCmd::SetTrackInstrument {
                 track_idx,
                 instrument,
@@ -792,6 +808,44 @@ impl AudioCore {
             TrackInstrument::Sf2 { bank_id, .. } => {
                 if let Some(sf2) = self.sf2_banks.get_mut(bank_id) {
                     sf2.set_sustain(sf2_channel(track_idx), down);
+                }
+            }
+        }
+    }
+
+    fn trigger_soft_pedal(&mut self, track_idx: usize, down: bool) {
+        let Some(track) = self.tracks.get(track_idx) else {
+            return;
+        };
+        match &track.instrument {
+            TrackInstrument::Sfz { .. } => {
+                if let Some(s) = self.sfz_samplers.get_mut(track_idx) {
+                    s.set_soft_pedal(down);
+                }
+            }
+            TrackInstrument::Sf2 { bank_id, .. } => {
+                if let Some(sf2) = self.sf2_banks.get_mut(bank_id) {
+                    sf2.set_soft_pedal(sf2_channel(track_idx), down);
+                }
+            }
+        }
+    }
+
+    fn trigger_pitch_bend(&mut self, track_idx: usize, value: u16) {
+        let Some(track) = self.tracks.get(track_idx) else {
+            return;
+        };
+        let clamped = value.min(16383);
+        match &track.instrument {
+            TrackInstrument::Sfz { .. } => {
+                if let Some(s) = self.sfz_samplers.get_mut(track_idx) {
+                    let semitones = ((clamped as f32 - 8192.0) / 8192.0) * 2.0;
+                    s.set_pitch_bend(semitones);
+                }
+            }
+            TrackInstrument::Sf2 { bank_id, .. } => {
+                if let Some(sf2) = self.sf2_banks.get_mut(bank_id) {
+                    sf2.set_pitch_bend(sf2_channel(track_idx), clamped as i32);
                 }
             }
         }
@@ -1520,6 +1574,13 @@ impl AudioEngine {
         reply_rx
             .recv_timeout(std::time::Duration::from_secs(3))
             .map_err(|_| "切换音频模式超时".to_string())?
+    }
+
+    pub fn current_beat_and_playing(&self) -> (f64, bool) {
+        (
+            self.playhead.get_beat(),
+            self.playhead.is_playing.load(Ordering::Relaxed),
+        )
     }
 
     pub fn status(&self) -> EngineStatus {

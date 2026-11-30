@@ -17,9 +17,16 @@ import {
   Zap,
   Bluetooth,
 } from 'lucide-react';
-import type { AudioBackendInfo, AudioExportFormat, ProjectData } from '../types';
+import type {
+  AudioBackendInfo,
+  AudioExportFormat,
+  MidiInputConfig,
+  MidiInputStatus,
+  ProjectData,
+} from '../types';
 import { audioTelemetry } from '../telemetry';
 import { NumericInput } from './NumericInput';
+import { MidiPopover } from './MidiPopover';
 
 interface TopBarProps {
   viewMode: 'play' | 'arrange';
@@ -29,6 +36,11 @@ interface TopBarProps {
   audioBackend: AudioBackendInfo | null;
   isSwitchingAudioMode: boolean;
   onToggleAudioMode: () => void;
+  midiStatus: MidiInputStatus | null;
+  isRefreshingMidi: boolean;
+  onRefreshMidi: () => void;
+  onUpdateMidiConfig: (next: MidiInputConfig) => void;
+  midiPopoverOpenSeq: number;
   isPlaying: boolean;
   project: ProjectData;
   isRecording: boolean;
@@ -91,6 +103,11 @@ export const TopBar: React.FC<TopBarProps> = React.memo(
     audioBackend,
     isSwitchingAudioMode,
     onToggleAudioMode,
+    midiStatus,
+    isRefreshingMidi,
+    onRefreshMidi,
+    onUpdateMidiConfig,
+    midiPopoverOpenSeq,
     isPlaying,
     project,
     isRecording,
@@ -336,6 +353,14 @@ export const TopBar: React.FC<TopBarProps> = React.memo(
               </span>
             </button>
           )}
+
+          <MidiPopover
+            status={midiStatus}
+            isRefreshing={isRefreshingMidi}
+            onRefresh={onRefreshMidi}
+            onUpdateConfig={onUpdateMidiConfig}
+            openRequestSeq={midiPopoverOpenSeq}
+          />
         </div>
 
         <div className="topbar-right">

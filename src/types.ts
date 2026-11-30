@@ -128,3 +128,50 @@ export interface WorkspaceAutosave {
 
 export type KeyboardLayoutMode = 'scale21' | 'chromatic';
 export type ScaleId = 'major' | 'minor' | 'pentatonic_major' | 'dorian';
+
+export type MidiSelectionMode = 'all' | 'device' | 'disabled';
+
+export type MidiVelocityCurve = 'soft' | 'linear' | 'piano_plus' | 'hard' | 'fixed';
+
+export interface MidiInputConfig {
+  mode: MidiSelectionMode;
+  selected_device: string | null;
+  channel_filter: number | null;
+  transpose: number;
+  velocity_curve: MidiVelocityCurve;
+  fixed_velocity: number;
+  invert_sustain: boolean;
+}
+
+export interface MidiDeviceInfo {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface MidiInputStatus {
+  available_devices: MidiDeviceInfo[];
+  connected_devices: string[];
+  config: MidiInputConfig;
+  last_error: string | null;
+}
+
+export type MidiUiEventKind =
+  | 'note_on'
+  | 'note_off'
+  | 'sustain'
+  | 'soft_pedal'
+  | 'pitch_bend'
+  | 'panic';
+
+export interface MidiUiEvent {
+  kind: MidiUiEventKind;
+  channel: number;
+  pitch: number;
+  raw_velocity: number;
+  velocity: number;
+  down: boolean;
+  value: number;
+  audio_beat: number;
+  transport_playing: boolean;
+}

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type {
   AudioBackendInfo,
@@ -7,6 +8,9 @@ import type {
   BankInfo,
   DspState,
   EngineStatus,
+  MidiInputConfig,
+  MidiInputStatus,
+  MidiUiEvent,
   ProjectData,
   TrackInstrument,
 } from './types';
@@ -65,6 +69,22 @@ export const api = {
     invoke<void>('set_sustain', { trackIdx, down }),
 
   allNotesOff: () => invoke<void>('all_notes_off'),
+
+  getMidiInputStatus: () => invoke<MidiInputStatus>('get_midi_input_status'),
+
+  refreshMidiDevices: () => invoke<MidiInputStatus>('refresh_midi_devices'),
+
+  setMidiInputConfig: (config: MidiInputConfig) =>
+    invoke<MidiInputStatus>('set_midi_input_config', { config }),
+
+  setMidiActiveTrack: (trackIdx: number) =>
+    invoke<void>('set_midi_active_track', { trackIdx }),
+
+  onMidiInputBatch: (handler: (events: MidiUiEvent[]) => void): Promise<UnlistenFn> =>
+    listen<MidiUiEvent[]>('midi-input-batch', (ev) => handler(ev.payload)),
+
+  onMidiStatusChanged: (handler: (status: MidiInputStatus) => void): Promise<UnlistenFn> =>
+    listen<MidiInputStatus>('midi-status-changed', (ev) => handler(ev.payload)),
 
   setTrackInstrument: (trackIdx: number, instrument: TrackInstrument) =>
     invoke<void>('set_track_instrument', { trackIdx, instrument }),

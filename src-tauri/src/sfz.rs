@@ -944,6 +944,7 @@ struct Voice {
     stage: VoiceStage,
     sample: Arc<DecodedSample>,
     pos: f64,
+    base_rate: f64,
     rate: f64,
     gain_l: f32,
     gain_r: f32,
@@ -986,6 +987,7 @@ impl Voice {
             stage: VoiceStage::Finished,
             sample: empty,
             pos: 0.0,
+            base_rate: 1.0,
             rate: 1.0,
             gain_l: 0.0,
             gain_r: 0.0,
@@ -1046,6 +1048,8 @@ pub struct SfzSampler {
     active_slots: [u16; MAX_VOICES],
     active_len: usize,
     sustain_pedal: bool,
+    soft_pedal: bool,
+    pitch_bend_semitones: f32,
     device_sample_rate: f32,
     age_counter: u64,
     rng_state: u32,
@@ -1080,6 +1084,8 @@ impl SfzSampler {
             active_slots: [0; MAX_VOICES],
             active_len: 0,
             sustain_pedal: false,
+            soft_pedal: false,
+            pitch_bend_semitones: 0.0,
             device_sample_rate: sr,
             age_counter: 0,
             rng_state: 0x1234_5678,
@@ -1142,7 +1148,14 @@ impl SfzSampler {
             return;
         };
 
-        self.key_hold_info[note as usize] = Some((self.sample_clock, velocity));
+        // Una Corda (CC67 soft pedal): shifts hammer onto softer felt & 2 strings (~22% quieter dynamic)
+        let effective_vel = if self.soft_pedal {
+            ((velocity as f32) * 0.78).round().clamp(1.0, 127.0) as u8
+        } else {
+            velocity
+        };
+
+        self.key_hold_info[note as usize] = Some((self.sample_clock, effective_vel));
         self.sustained_info[note as usize] = None;
         let r = self.next_rand();
 
@@ -1167,8 +1180,8 @@ impl SfzSampler {
         let mut matched_count = 0usize;
         for &idx in &inst.attack_by_note[note as usize] {
             let reg = &inst.regions[idx];
-            if velocity >= reg.lovel
-                && velocity <= reg.hivel
+            if effective_vel >= reg.lovel
+                && effective_vel <= reg.hivel
                 && r >= reg.lorand
                 && r <= reg.hirand
             {
@@ -1195,7 +1208,7 @@ impl SfzSampler {
                     }
                 }
             }
-            self.spawn_voice(&inst, reg, note, velocity, false, 0.0);
+            self.spawn_voice(&inst, reg, note, effective_vel, false, 0.0);
         }
     }
 
@@ -1285,7 +1298,25 @@ impl SfzSampler {
         }
     }
 
+    pub fn set_soft_pedal(&mut self, down: bool) {
+        self.soft_pedal = down;
+    }
+
+    pub fn set_pitch_bend(&mut self, semitones: f32) {
+        let clamped = semitones.clamp(-12.0, 12.0);
+        self.pitch_bend_semitones = clamped;
+        let bend_mul = 2.0f64.powf((clamped as f64) / 12.0);
+        for i in 0..self.active_len {
+            let slot = self.active_slots[i] as usize;
+            let v = &mut self.voices[slot];
+            if v.active && !v.is_release_voice {
+                v.rate = v.base_rate * bend_mul;
+            }
+        }
+    }
+
     /// Click-free rapid fadeout (~12ms) for Pause / Stop / Seek / Loop wrap.
+    /// Preserves live CC67 soft pedal & pitch bend so playing over a loop boundary stays continuous.
     pub fn fast_release_all(&mut self) {
         self.sustain_pedal = false;
         self.key_hold_info = [None; 128];
@@ -1313,6 +1344,8 @@ impl SfzSampler {
 
     pub fn all_notes_off(&mut self) {
         self.sustain_pedal = false;
+        self.soft_pedal = false;
+        self.pitch_bend_semitones = 0.0;
         self.key_hold_info = [None; 128];
         self.sustained_info = [None; 128];
         for i in 0..self.active_len {
@@ -1440,7 +1473,12 @@ impl SfzSampler {
             + (reg.tune_cents as f64) / 100.0;
         let pitch_ratio = 2.0f64.powf(semitones / 12.0);
         let sr_ratio = (sample.sample_rate as f64) / (self.device_sample_rate as f64);
-        let rate = pitch_ratio * sr_ratio;
+        let base_rate = pitch_ratio * sr_ratio;
+        let rate = if is_release || self.pitch_bend_semitones.abs() < 1e-5 {
+            base_rate
+        } else {
+            base_rate * 2.0f64.powf((self.pitch_bend_semitones as f64) / 12.0)
+        };
 
         // Velocity scaling (musical logarithmic curve)
         let vel_norm = (velocity as f32 / 127.0).clamp(0.02, 1.0);
@@ -1464,11 +1502,16 @@ impl SfzSampler {
         let gain_l = base_amp * angle.cos() * 1.414;
         let gain_r = base_amp * angle.sin() * 1.414;
 
-        // Ultra-crisp 0.5ms de-click attack when felt=0, smoothly softening in Felt mode
-        let base_attack = if self.felt_amount <= 0.02 {
+        // Ultra-crisp 0.5ms de-click attack when felt=0, smoothly softening in Felt mode or CC67 Una Corda
+        let effective_felt = if !is_release && self.soft_pedal {
+            (self.felt_amount + 0.34).min(1.0)
+        } else {
+            self.felt_amount
+        };
+        let base_attack = if effective_felt <= 0.02 {
             reg.ampeg_attack.min(0.0005)
         } else {
-            reg.ampeg_attack + self.felt_amount * 0.016
+            reg.ampeg_attack + effective_felt * 0.016
         };
         let attack_sec = base_attack.max(0.0004);
         let attack_inc = 1.0 / (attack_sec * self.device_sample_rate);
@@ -1477,16 +1520,16 @@ impl SfzSampler {
         let release_samples = (release_sec * self.device_sample_rate).max(64.0);
         let release_mul = (0.001f32).powf(1.0 / release_samples);
 
-        // Continuous velocity-to-brightness filter + Felt softening
+        // Continuous velocity-to-brightness filter + Felt / Una Corda softening
         // Eliminates tonal steps between velocity layers across 1..127
         let vel_fc = 4200.0 + vel_norm.powf(0.85) * 14500.0;
-        let felt_fc = 12000.0 - self.felt_amount * 9200.0;
-        let combined_fc = if self.felt_amount > 0.05 {
+        let felt_fc = 12000.0 - effective_felt * 9200.0;
+        let combined_fc = if effective_felt > 0.05 {
             vel_fc.min(felt_fc)
         } else {
             vel_fc
         };
-        let felt_cutoff = if combined_fc < 17500.0 || self.felt_amount > 0.05 {
+        let felt_cutoff = if combined_fc < 17500.0 || effective_felt > 0.05 {
             let w = 2.0 * std::f32::consts::PI * combined_fc / self.device_sample_rate;
             (w / (1.0 + w)).clamp(0.04, 0.96)
         } else {
@@ -1516,6 +1559,7 @@ impl SfzSampler {
         v.stage = VoiceStage::Attack;
         v.sample = sample.clone();
         v.pos = (start_offset as f64).min((sample.frames.len().saturating_sub(2)) as f64);
+        v.base_rate = base_rate;
         v.rate = rate;
         v.gain_l = gain_l;
         v.gain_r = gain_r;

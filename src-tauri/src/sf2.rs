@@ -103,14 +103,30 @@ impl Sf2Bank {
         self.synth.process_midi_message(channel, 0xB0, 64, val);
     }
 
+    pub fn set_soft_pedal(&mut self, channel: i32, down: bool) {
+        let val = if down { 127 } else { 0 };
+        self.synth.process_midi_message(channel, 0xB0, 67, val);
+    }
+
+    pub fn set_pitch_bend(&mut self, channel: i32, value_14bit: i32) {
+        let clamped = value_14bit.clamp(0, 16383);
+        let lsb = clamped & 0x7F;
+        let msb = (clamped >> 7) & 0x7F;
+        self.synth.process_midi_message(channel, 0xE0, lsb, msb);
+    }
+
     pub fn silence_channel(&mut self, channel: i32) {
         self.synth.process_midi_message(channel, 0xB0, 64, 0);
+        self.synth.process_midi_message(channel, 0xB0, 67, 0);
+        self.synth.process_midi_message(channel, 0xE0, 0, 64);
         self.synth.process_midi_message(channel, 0xB0, 123, 0);
     }
 
     pub fn all_notes_off(&mut self) {
         for ch in 0..16 {
             self.synth.process_midi_message(ch, 0xB0, 64, 0);
+            self.synth.process_midi_message(ch, 0xB0, 67, 0);
+            self.synth.process_midi_message(ch, 0xE0, 0, 64);
         }
         self.synth.note_off_all(false);
     }

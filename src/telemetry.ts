@@ -50,3 +50,51 @@ class TelemetryBus {
 }
 
 export const audioTelemetry = new TelemetryBus();
+
+export interface MidiActivitySnapshot {
+  lastLabel: string;
+  rawVelocity: number;
+  mappedVelocity: number;
+  sustainDown: boolean;
+  softDown: boolean;
+  pitchBend: number;
+  seq: number;
+}
+
+type MidiActivityListener = (snap: MidiActivitySnapshot) => void;
+
+class MidiActivityBus {
+  private latest: MidiActivitySnapshot = {
+    lastLabel: '等待 MIDI 键盘信号...',
+    rawVelocity: 0,
+    mappedVelocity: 0,
+    sustainDown: false,
+    softDown: false,
+    pitchBend: 8192,
+    seq: 0,
+  };
+  private listeners = new Set<MidiActivityListener>();
+
+  get(): MidiActivitySnapshot {
+    return this.latest;
+  }
+
+  emit(patch: Partial<Omit<MidiActivitySnapshot, 'seq'>>): void {
+    this.latest = {
+      ...this.latest,
+      ...patch,
+      seq: this.latest.seq + 1,
+    };
+    this.listeners.forEach((fn) => fn(this.latest));
+  }
+
+  subscribe(fn: MidiActivityListener): () => void {
+    this.listeners.add(fn);
+    fn(this.latest);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+}
+
+export const midiActivity = new MidiActivityBus();
