@@ -103,3 +103,4 @@ npm run setup:soundbanks
 - 内置音色库及第三方依赖的完整许可与署名请参见 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)：
   - **Salamander Grand Piano V3** — Alexander Holm（[CC-BY-3.0](https://creativecommons.org/licenses/by/3.0/)），SFZ 映射与调律改自 kinwie / Markus Fiedler。
   - **GeneralUser GS v1.471** — S. Christian Collins（GeneralUser GS License v2.0）。
+- 特别感谢 **Neon** 在项目整理、开源规范与 GitHub 发布过程中的大力协助。
