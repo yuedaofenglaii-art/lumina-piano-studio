@@ -1,0 +1,43 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Node / Frontend build
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Release & packaging outputs
+release/
+*.zip
+*.rar
+*.7z
+
+# Large binary soundbank assets (fetched via `npm run setup:soundbanks`)
+src-tauri/resources/salamander/Samples/
+src-tauri/resources/generaluser-gs/*.sf2
+src-tauri/resources/generaluser-gs/demo MIDIs/
+src-tauri/resources/generaluser-gs/instrument lists/
+src-tauri/resources/generaluser-gs/*.mid
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

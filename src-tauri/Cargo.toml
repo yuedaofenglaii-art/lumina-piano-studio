@@ -1,0 +1,58 @@
+[package]
+name = "lumina-piano-studio"
+version = "0.1.0"
+description = "Lumina Piano Studio - 高音质桌面钢琴演奏与编排工坊"
+authors = ["Lumina Studio"]
+edition = "2021"
+
+[lib]
+name = "lumina_piano_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.15"
+rustysynth = "1.3"
+hound = "3.5"
+mp3lame-encoder = "0.3"
+flacenc = "0.5"
+symphonia = { version = "0.5", features = ["flac", "wav", "mp3", "ogg", "vorbis", "pcm"] }
+midly = "0.5"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+anyhow = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.54.0", features = [
+    "Win32_Media_Audio",
+    "Win32_Foundation",
+    "Win32_Devices_Properties",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+    "Win32_Media_Multimedia",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

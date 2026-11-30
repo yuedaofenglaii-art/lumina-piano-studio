@@ -1,0 +1,42 @@
+{
+  "name": "lumina-piano-studio",
+  "description": "Lumina Piano Studio - 高音质桌面钢琴演奏与编排工坊 (Tauri 2 + Rust + React)",
+  "license": "MIT",
+  "private": true,
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yuedaofenglaii-art/lumina-piano-studio.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "setup:soundbanks": "node scripts/setup-soundbanks.mjs",
+    "check": "oxlint && tsc -b && cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "app:dev": "tauri dev",
+    "app:build": "tauri build --no-bundle",
+    "app:portable": "node scripts/build-portable.mjs",
+    "app:portable:zip": "node scripts/build-portable.mjs --zip"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.12.0",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "lucide-react": "^1.83.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}
